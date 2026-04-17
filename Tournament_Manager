@@ -1,0 +1,302 @@
+"""
+Tournament Scoring System
+Unit 4 Programming - Assignment B/C
+Bradford College
+"""
+ 
+# ─────────────────────────────────────────────
+# Data Structures
+# ─────────────────────────────────────────────
+ 
+# Points awarded based on rank within an event
+RANK_POINTS = {1: 10, 2: 7, 3: 5, 4: 3, 5: 1}
+ 
+# Stores all teams: {team_name: [member1, member2, ...]}
+teams = {}
+ 
+# Stores all individual competitors: [name1, name2, ...]
+individuals = []
+ 
+# Stores all events: [event_name, ...]
+events = []
+ 
+# Stores scores: {participant_name: {event_name: points}}
+scores = {}
+ 
+# Tracks whether each event is a team or individual event
+event_types = {}
+ 
+ 
+# ─────────────────────────────────────────────
+# Validation Helpers
+# ─────────────────────────────────────────────
+ 
+def validate_name(prompt):
+    """Keep asking until the user enters a non-empty name."""
+    while True:
+        name = input(prompt).strip()
+        if name:
+            return name
+        print("Name cannot be empty. Please try again.")
+ 
+ 
+def validate_int(prompt, min_val, max_val):
+    """Keep asking until the user enters a valid integer within range."""
+    while True:
+        try:
+            value = int(input(prompt))
+            if min_val <= value <= max_val:
+                return value
+            else:
+                print(f"Please enter a number between {min_val} and {max_val}.")
+        except ValueError:
+            print("That is not a valid number. Please try again.")
+ 
+ 
+# ─────────────────────────────────────────────
+# Score Calculation
+# ─────────────────────────────────────────────
+ 
+def get_points_for_rank(rank):
+    """Return points for a given rank, or 0 if rank is not in the table."""
+    return RANK_POINTS.get(rank, 0)
+ 
+ 
+def calculate_team_score(team_name):
+    """Sum all points scored by every member of a team across all events."""
+    total = 0
+    for member in teams.get(team_name, []):
+        if member in scores:
+            for pts in scores[member].values():
+                total += pts
+    return total
+ 
+ 
+def calculate_individual_score(name):
+    """Sum all points scored by one participant across all events."""
+    if name in scores:
+        return sum(scores[name].values())
+    return 0
+ 
+ 
+# ─────────────────────────────────────────────
+# Display Helpers
+# ─────────────────────────────────────────────
+ 
+def print_separator():
+    print("-" * 50)
+ 
+ 
+def print_header(title):
+    print_separator()
+    print(f"  {title}")
+    print_separator()
+ 
+ 
+# ─────────────────────────────────────────────
+# Setup
+# ─────────────────────────────────────────────
+ 
+def setup_teams():
+    """Add up to 4 teams with up to 5 members each."""
+    print_header("Team Setup")
+    num_teams = validate_int("How many teams to add (max 4)? ", 1, 4)
+    for i in range(num_teams):
+        print(f"\nTeam {i + 1}:")
+        team_name = validate_name("  Team name: ")
+        if team_name in teams:
+            print(f"  Team '{team_name}' already exists. Skipping.")
+            continue
+        teams[team_name] = []
+        num_members = validate_int("  Number of members (max 5): ", 1, 5)
+        for j in range(num_members):
+            member = validate_name(f"  Member {j + 1} name: ")
+            teams[team_name].append(member)
+            scores[member] = {}
+        print(f"  Team '{team_name}' added with {num_members} member(s).")
+ 
+ 
+def setup_individuals():
+    """Add up to 20 individual competitors."""
+    print_header("Individual Competitor Setup")
+    num = validate_int("How many individual competitors (max 20)? ", 0, 20)
+    for i in range(num):
+        name = validate_name(f"  Competitor {i + 1} name: ")
+        individuals.append(name)
+        scores[name] = {}
+    print(f"{num} individual competitor(s) added.")
+ 
+ 
+def setup_events():
+    """Add exactly 5 events and set each as team or individual."""
+    print_header("Event Setup")
+    print("You must enter exactly 5 events.")
+    for i in range(5):
+        event_name = validate_name(f"  Event {i + 1} name: ")
+        events.append(event_name)
+        print(f"  Type for '{event_name}':")
+        print("    1. Team event")
+        print("    2. Individual event")
+        choice = validate_int("  Choice (1 or 2): ", 1, 2)
+        event_types[event_name] = "team" if choice == 1 else "individual"
+        print(f"  '{event_name}' set as {event_types[event_name]} event.")
+ 
+ 
+# ─────────────────────────────────────────────
+# Score Entry
+# ─────────────────────────────────────────────
+ 
+def enter_scores_for_event(event_name):
+    """Collect rank-based scores for a single event."""
+    print_header(f"Scores: {event_name}")
+    event_type = event_types.get(event_name, "individual")
+ 
+    if event_type == "team":
+        participants = list(teams.keys())
+    else:
+        participants = []
+        for members in teams.values():
+            participants.extend(members)
+        participants.extend(individuals)
+ 
+    if not participants:
+        print("No participants found for this event.")
+        return
+ 
+    print("Participants:")
+    for idx, p in enumerate(participants, 1):
+        print(f"  {idx}. {p}")
+ 
+    print(f"\nPoints table: {RANK_POINTS}")
+    print("Enter 0 to skip a participant (e.g. they only entered one event).\n")
+ 
+    for p in participants:
+        rank = validate_int(f"  Rank for '{p}' (0 to skip): ", 0, len(participants))
+        if rank == 0:
+            continue
+        pts = get_points_for_rank(rank)
+ 
+        if event_type == "team":
+            # Distribute points to all team members
+            for member in teams[p]:
+                scores[member][event_name] = scores[member].get(event_name, 0) + pts
+        else:
+            scores[p][event_name] = scores[p].get(event_name, 0) + pts
+ 
+        print(f"  {pts} points awarded to '{p}' (rank {rank}).")
+ 
+ 
+def enter_all_scores():
+    """Step through every event and collect results."""
+    print_header("Score Entry")
+    for event in events:
+        enter_scores_for_event(event)
+        print()
+ 
+ 
+# ─────────────────────────────────────────────
+# Results Display
+# ─────────────────────────────────────────────
+ 
+def display_team_results():
+    """Show team totals ranked highest to lowest."""
+    print_header("Team Results")
+    if not teams:
+        print("  No teams registered.")
+        return
+ 
+    team_totals = sorted(
+        [(team, calculate_team_score(team)) for team in teams],
+        key=lambda x: x[1], reverse=True
+    )
+ 
+    for rank, (team, total) in enumerate(team_totals, 1):
+        print(f"  {rank}. {team}: {total} points")
+        for member in teams[team]:
+            print(f"       - {member}: {calculate_individual_score(member)} pts")
+ 
+ 
+def display_individual_results():
+    """Show individual competitor totals ranked highest to lowest."""
+    print_header("Individual Competitor Results")
+    if not individuals:
+        print("  No individual competitors registered.")
+        return
+ 
+    ind_totals = sorted(
+        [(name, calculate_individual_score(name)) for name in individuals],
+        key=lambda x: x[1], reverse=True
+    )
+ 
+    for rank, (name, total) in enumerate(ind_totals, 1):
+        print(f"  {rank}. {name}: {total} points")
+ 
+ 
+def display_event_breakdown():
+    """Show all scores broken down by event."""
+    print_header("Score Breakdown by Event")
+    for event in events:
+        print(f"\n  Event: {event}  [{event_types.get(event, 'individual')}]")
+        has_data = False
+        for participant, event_scores in scores.items():
+            if event in event_scores:
+                print(f"    {participant}: {event_scores[event]} pts")
+                has_data = True
+        if not has_data:
+            print("    No scores recorded for this event.")
+ 
+ 
+def display_all_results():
+    """Show full results."""
+    display_team_results()
+    print()
+    display_individual_results()
+    print()
+    display_event_breakdown()
+ 
+ 
+# ─────────────────────────────────────────────
+# Main Menu
+# ─────────────────────────────────────────────
+ 
+def main_menu():
+    """Display the main menu and route user choices."""
+    while True:
+        print_header("Tournament Scoring System")
+        print("  1. Set up teams")
+        print("  2. Set up individual competitors")
+        print("  3. Set up events")
+        print("  4. Enter scores")
+        print("  5. View all results")
+        print("  6. Exit")
+        print_separator()
+ 
+        choice = validate_int("Enter choice (1-6): ", 1, 6)
+ 
+        if choice == 1:
+            setup_teams()
+        elif choice == 2:
+            setup_individuals()
+        elif choice == 3:
+            setup_events()
+        elif choice == 4:
+            if not events:
+                print("\nPlease set up events first (option 3).")
+            else:
+                enter_all_scores()
+        elif choice == 5:
+            display_all_results()
+        elif choice == 6:
+            print("\nExiting. Goodbye!")
+            break
+ 
+ 
+# ─────────────────────────────────────────────
+# Entry Point
+# ─────────────────────────────────────────────
+ 
+if __name__ == "__main__":
+    print("\nWelcome to the Tournament Scoring System")
+    print("Bradford College Tournament Manager")
+    print_separator()
+    main_menu()
