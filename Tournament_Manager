@@ -1,279 +1,455 @@
 """
 Tournament Scoring System
-Unit 4 Programming - Assignment B/C
+Unit 4 Programming — Assignment B & C
 Bradford College
+Student: Ibrahim (ELITE)
+
+Console-based scoring system with quality of life improvements:
+  - Coloured terminal output using ANSI codes
+  - Input validation with specific, helpful error messages
+  - Clear screen between sections
+  - Formatted table display with column alignment
+  - Save results to CSV file
+  - Undo last score entry
+  - Re-enter scores for a specific event without restarting
+  - Status bar shows progress at all times
 """
- 
-# ─────────────────────────────────────────────
-# Data Structures
-# ─────────────────────────────────────────────
- 
-# Points awarded based on rank within an event
+
+import os
+import csv
+from datetime import datetime
+
+# ── Points lookup table ───────────────────────────────────────────────────────
 RANK_POINTS = {1: 10, 2: 7, 3: 5, 4: 3, 5: 1}
- 
-# Stores all teams: {team_name: [member1, member2, ...]}
-teams = {}
- 
-# Stores all individual competitors: [name1, name2, ...]
-individuals = []
- 
-# Stores all events: [event_name, ...]
-events = []
- 
-# Stores scores: {participant_name: {event_name: points}}
-scores = {}
- 
-# Tracks whether each event is a team or individual event
-event_types = {}
- 
- 
-# ─────────────────────────────────────────────
-# Validation Helpers
-# ─────────────────────────────────────────────
- 
-def validate_name(prompt):
-    """Keep asking until the user enters a non-empty name."""
+
+# ── ANSI colour codes (quality of life: makes output easier to read) ──────────
+class C:
+    RESET   = "\033[0m"
+    BOLD    = "\033[1m"
+    RED     = "\033[91m"
+    GREEN   = "\033[92m"
+    YELLOW  = "\033[93m"
+    BLUE    = "\033[94m"
+    MAGENTA = "\033[95m"
+    CYAN    = "\033[96m"
+    WHITE   = "\033[97m"
+    GREY    = "\033[90m"
+
+def ok(msg):   print(f"{C.GREEN}  [OK]  {msg}{C.RESET}")
+def err(msg):  print(f"{C.RED}  [ERR] {msg}{C.RESET}")
+def info(msg): print(f"{C.CYAN}  [i]   {msg}{C.RESET}")
+
+def header(title):
+    w = 62
+    print()
+    print(f"{C.BOLD}{C.BLUE}{'=' * w}{C.RESET}")
+    print(f"{C.BOLD}{C.WHITE}  {title}{C.RESET}")
+    print(f"{C.BOLD}{C.BLUE}{'=' * w}{C.RESET}")
+    print()
+
+def divider():
+    print(f"  {C.GREY}{'-' * 58}{C.RESET}")
+
+def clear():
+    os.system('cls' if os.name == 'nt' else 'clear')
+
+
+# ── Data stores ───────────────────────────────────────────────────────────────
+teams        = {}   # {team_name: [member1, ...]}
+individuals  = []   # [name, ...]
+events       = []   # [event_name, ...]
+event_types  = {}   # {event_name: "team" | "individual"}
+scores       = {}   # {participant: {event: points}}
+score_history = []  # [(participant, event, old_value)] for undo
+
+
+# ── Input helpers ─────────────────────────────────────────────────────────────
+
+def prompt(label, allow_blank=False):
+    """Prompt for text input. Re-prompts if blank unless allow_blank=True."""
     while True:
-        name = input(prompt).strip()
-        if name:
-            return name
-        print("Name cannot be empty. Please try again.")
- 
- 
-def validate_int(prompt, min_val, max_val):
-    """Keep asking until the user enters a valid integer within range."""
+        value = input(f"  {C.YELLOW}{label}: {C.RESET}").strip()
+        if value:
+            return value
+        if allow_blank:
+            return ""
+        err("This field cannot be empty. Please try again.")
+
+def prompt_int(label, lo, hi):
+    """Prompt for an integer in range [lo, hi]. Clear error on bad input."""
     while True:
+        raw = input(f"  {C.YELLOW}{label} [{lo}-{hi}]: {C.RESET}").strip()
         try:
-            value = int(input(prompt))
-            if min_val <= value <= max_val:
-                return value
-            else:
-                print(f"Please enter a number between {min_val} and {max_val}.")
+            v = int(raw)
+            if lo <= v <= hi:
+                return v
+            err(f"Please enter a number between {lo} and {hi}.")
         except ValueError:
-            print("That is not a valid number. Please try again.")
- 
- 
-# ─────────────────────────────────────────────
-# Score Calculation
-# ─────────────────────────────────────────────
- 
-def get_points_for_rank(rank):
-    """Return points for a given rank, or 0 if rank is not in the table."""
-    return RANK_POINTS.get(rank, 0)
- 
- 
-def calculate_team_score(team_name):
-    """Sum all points scored by every member of a team across all events."""
-    total = 0
-    for member in teams.get(team_name, []):
-        if member in scores:
-            for pts in scores[member].values():
-                total += pts
-    return total
- 
- 
-def calculate_individual_score(name):
-    """Sum all points scored by one participant across all events."""
-    if name in scores:
-        return sum(scores[name].values())
-    return 0
- 
- 
-# ─────────────────────────────────────────────
-# Display Helpers
-# ─────────────────────────────────────────────
- 
-def print_separator():
-    print("-" * 50)
- 
- 
-def print_header(title):
-    print_separator()
-    print(f"  {title}")
-    print_separator()
- 
- 
-# ─────────────────────────────────────────────
-# Setup
-# ─────────────────────────────────────────────
- 
+            err(f"'{raw}' is not a valid number. Please enter a whole number.")
+
+def confirm(question):
+    """Yes/no question. Returns True for yes."""
+    while True:
+        a = input(f"  {C.MAGENTA}{question} (y/n): {C.RESET}").strip().lower()
+        if a in ("y", "yes"):
+            return True
+        if a in ("n", "no"):
+            return False
+        err("Please type 'y' or 'n'.")
+
+def status_bar():
+    """Print a progress status bar."""
+    print(f"  {C.GREY}Teams: {len(teams)}/4  |  "
+          f"Individuals: {len(individuals)}/20  |  "
+          f"Events: {len(events)}/5{C.RESET}")
+
+
+# ── Table display ─────────────────────────────────────────────────────────────
+
+def trow(cols, widths, colour=""):
+    """Print a formatted table row."""
+    row = "  "
+    for col, w in zip(cols, widths):
+        row += str(col).ljust(w)
+    print(f"{colour}{row}{C.RESET}" if colour else row)
+
+def thead(cols, widths):
+    """Print a bold table header."""
+    trow(cols, widths, C.BOLD + C.CYAN)
+    print(f"  {C.CYAN}{'-' * sum(widths)}{C.RESET}")
+
+
+# ── Score calculations ─────────────────────────────────────────────────────────
+
+def team_total(name):
+    """Sum all member scores across all events for a team."""
+    return sum(
+        sum(scores[m].values())
+        for m in teams.get(name, [])
+        if m in scores
+    )
+
+def participant_total(name):
+    """Sum all scores for one participant."""
+    return sum(scores.get(name, {}).values())
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# STEP 1 — Setup Teams
+# ═══════════════════════════════════════════════════════════════════════════════
+
 def setup_teams():
-    """Add up to 4 teams with up to 5 members each."""
-    print_header("Team Setup")
-    num_teams = validate_int("How many teams to add (max 4)? ", 1, 4)
-    for i in range(num_teams):
-        print(f"\nTeam {i + 1}:")
-        team_name = validate_name("  Team name: ")
-        if team_name in teams:
-            print(f"  Team '{team_name}' already exists. Skipping.")
+    header("STEP 1: Setup Teams")
+    info("Register up to 4 teams. Each team can have 1 to 5 members.")
+
+    while len(teams) < 4:
+        print()
+        divider()
+        print(f"  Adding team {len(teams) + 1} of up to 4")
+        divider()
+
+        name = prompt("Team name")
+        if name in teams:
+            err(f"'{name}' already exists. Please use a different name.")
             continue
-        teams[team_name] = []
-        num_members = validate_int("  Number of members (max 5): ", 1, 5)
-        for j in range(num_members):
-            member = validate_name(f"  Member {j + 1} name: ")
-            teams[team_name].append(member)
-            scores[member] = {}
-        print(f"  Team '{team_name}' added with {num_members} member(s).")
- 
- 
+
+        members = []
+        info("Enter member names one at a time. Leave blank when done.")
+        while len(members) < 5:
+            m = prompt(f"  Member {len(members) + 1} name (blank to finish)", allow_blank=True)
+            if not m:
+                if not members:
+                    err("Each team must have at least one member.")
+                    continue
+                break
+            members.append(m)
+
+        teams[name] = members
+        for m in members:
+            scores[m] = {}
+        ok(f"Team '{name}' added with {len(members)} member(s).")
+
+        if len(teams) >= 4 or not confirm("Add another team?"):
+            break
+
+    print()
+    info(f"Teams registered ({len(teams)}/4):")
+    for t, m in teams.items():
+        print(f"    {C.CYAN}{t}{C.RESET}: {', '.join(m)}")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# STEP 2 — Individual Competitors
+# ═══════════════════════════════════════════════════════════════════════════════
+
 def setup_individuals():
-    """Add up to 20 individual competitors."""
-    print_header("Individual Competitor Setup")
-    num = validate_int("How many individual competitors (max 20)? ", 0, 20)
-    for i in range(num):
-        name = validate_name(f"  Competitor {i + 1} name: ")
+    header("STEP 2: Individual Competitors")
+    info("Register up to 20 individual competitors (not in a team).")
+    info("Leave name blank when you are done.")
+
+    while len(individuals) < 20:
+        name = prompt("Competitor name (blank to finish)", allow_blank=True)
+        if not name:
+            break
         individuals.append(name)
         scores[name] = {}
-    print(f"{num} individual competitor(s) added.")
- 
- 
+        ok(f"'{name}' registered ({len(individuals)}/20).")
+
+    if individuals:
+        info(f"Individuals: {', '.join(individuals)}")
+    else:
+        info("No individual competitors registered.")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# STEP 3 — Setup Events
+# ═══════════════════════════════════════════════════════════════════════════════
+
 def setup_events():
-    """Add exactly 5 events and set each as team or individual."""
-    print_header("Event Setup")
-    print("You must enter exactly 5 events.")
-    for i in range(5):
-        event_name = validate_name(f"  Event {i + 1} name: ")
-        events.append(event_name)
-        print(f"  Type for '{event_name}':")
-        print("    1. Team event")
-        print("    2. Individual event")
-        choice = validate_int("  Choice (1 or 2): ", 1, 2)
-        event_types[event_name] = "team" if choice == 1 else "individual"
-        print(f"  '{event_name}' set as {event_types[event_name]} event.")
- 
- 
-# ─────────────────────────────────────────────
-# Score Entry
-# ─────────────────────────────────────────────
- 
-def enter_scores_for_event(event_name):
-    """Collect rank-based scores for a single event."""
-    print_header(f"Scores: {event_name}")
-    event_type = event_types.get(event_name, "individual")
- 
-    if event_type == "team":
+    header("STEP 3: Setup Events")
+    info("Define exactly 5 events. Each is either a team or individual event.")
+
+    while len(events) < 5:
+        print()
+        divider()
+        print(f"  Event {len(events) + 1} of 5")
+        divider()
+
+        name = prompt("Event name")
+        if name in events:
+            err(f"'{name}' already exists.")
+            continue
+
+        print(f"  {C.YELLOW}Event type:{C.RESET}")
+        print(f"    1 = Individual  (each person competes separately)")
+        print(f"    2 = Team        (whole team gets the same rank)")
+        choice = prompt_int("Choose type", 1, 2)
+        etype = "individual" if choice == 1 else "team"
+
+        events.append(name)
+        event_types[name] = etype
+        ok(f"'{name}' ({etype}) added. ({len(events)}/5)")
+
+    print()
+    info("All 5 events set up:")
+    for i, ev in enumerate(events, 1):
+        print(f"    {i}. {C.CYAN}{ev}{C.RESET}  ({event_types[ev]})")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# STEP 4 — Enter Scores
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def enter_scores_for_event(event):
+    """Enter finishing ranks for one event."""
+    etype = event_types[event]
+    header(f"SCORES: {event}  [{etype.upper()} EVENT]")
+    info("Points: 1st=10  2nd=7  3rd=5  4th=3  5th=1  |  Enter 0 to skip.")
+    print()
+
+    if etype == "team":
         participants = list(teams.keys())
     else:
-        participants = []
-        for members in teams.values():
-            participants.extend(members)
-        participants.extend(individuals)
- 
+        participants = [m for ml in teams.values() for m in ml] + individuals
+
     if not participants:
-        print("No participants found for this event.")
+        err("No participants available. Register teams or individuals first.")
         return
- 
-    print("Participants:")
-    for idx, p in enumerate(participants, 1):
-        print(f"  {idx}. {p}")
- 
-    print(f"\nPoints table: {RANK_POINTS}")
-    print("Enter 0 to skip a participant (e.g. they only entered one event).\n")
- 
-    for p in participants:
-        rank = validate_int(f"  Rank for '{p}' (0 to skip): ", 0, len(participants))
-        if rank == 0:
-            continue
-        pts = get_points_for_rank(rank)
- 
-        if event_type == "team":
-            # Distribute points to all team members
-            for member in teams[p]:
-                scores[member][event_name] = scores[member].get(event_name, 0) + pts
+
+    for participant in participants:
+        existing = scores.get(participant, {}).get(event)
+        if existing is not None:
+            print(f"\n  {C.CYAN}{participant}{C.RESET} "
+                  f"— already has {C.YELLOW}{existing} pts{C.RESET}")
+            if not confirm("Overwrite this score?"):
+                continue
+
+        print(f"\n  {C.CYAN}{participant}{C.RESET}")
+        rank = prompt_int("  Finishing rank (0 = skip)", 0, 5)
+        points = RANK_POINTS.get(rank, 0)
+
+        # Record undo state before changing
+        old = scores.get(participant, {}).get(event)
+        score_history.append((participant, event, old))
+
+        if etype == "team":
+            for member in teams[participant]:
+                scores.setdefault(member, {})[event] = points
         else:
-            scores[p][event_name] = scores[p].get(event_name, 0) + pts
- 
-        print(f"  {pts} points awarded to '{p}' (rank {rank}).")
- 
- 
+            scores.setdefault(participant, {})[event] = points
+
+        if rank == 0:
+            info(f"  {participant} — skipped")
+        else:
+            suffix = ["st","nd","rd","th","th"][rank - 1]
+            ok(f"  {participant} — {rank}{suffix} place = {points} pts")
+
 def enter_all_scores():
-    """Step through every event and collect results."""
-    print_header("Score Entry")
-    for event in events:
+    """Work through all 5 events in order."""
+    header("STEP 4: Enter Scores")
+    for i, event in enumerate(events, 1):
+        print(f"\n{C.BOLD}  Event {i} of {len(events)}: {event}{C.RESET}")
         enter_scores_for_event(event)
-        print()
- 
- 
-# ─────────────────────────────────────────────
-# Results Display
-# ─────────────────────────────────────────────
- 
+        if i < len(events):
+            input(f"\n  {C.GREY}Press Enter to continue to the next event...{C.RESET}")
+
+def undo_last_score():
+    """Undo the most recent score entry."""
+    if not score_history:
+        err("Nothing to undo.")
+        return
+    participant, event, old_pts = score_history.pop()
+    if old_pts is None:
+        scores.get(participant, {}).pop(event, None)
+        ok(f"Undone: removed score for '{participant}' in '{event}'.")
+    else:
+        scores.setdefault(participant, {})[event] = old_pts
+        ok(f"Undone: '{participant}' in '{event}' restored to {old_pts} pts.")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# STEP 5 — Display Results
+# ═══════════════════════════════════════════════════════════════════════════════
+
 def display_team_results():
-    """Show team totals ranked highest to lowest."""
-    print_header("Team Results")
+    header("RESULTS: Team Rankings")
     if not teams:
-        print("  No teams registered.")
+        info("No teams registered.")
         return
- 
-    team_totals = sorted(
-        [(team, calculate_team_score(team)) for team in teams],
-        key=lambda x: x[1], reverse=True
-    )
- 
-    for rank, (team, total) in enumerate(team_totals, 1):
-        print(f"  {rank}. {team}: {total} points")
-        for member in teams[team]:
-            print(f"       - {member}: {calculate_individual_score(member)} pts")
- 
- 
+
+    ranked = sorted([(t, team_total(t)) for t in teams],
+                    key=lambda x: x[1], reverse=True)
+
+    medals = {1: "1st (Gold)  ", 2: "2nd (Silver)", 3: "3rd (Bronze)"}
+    colours = {1: C.YELLOW, 2: C.WHITE, 3: C.YELLOW}
+    widths = [14, 22, 32, 8]
+    thead(["Position", "Team", "Members", "Points"], widths)
+
+    for rank, (team, total) in enumerate(ranked, 1):
+        pos = medals.get(rank, f"{rank}th          ")
+        col = colours.get(rank, C.RESET)
+        members_str = ", ".join(teams[team])
+        trow([pos, team, members_str, f"{total} pts"], widths, col)
+
 def display_individual_results():
-    """Show individual competitor totals ranked highest to lowest."""
-    print_header("Individual Competitor Results")
-    if not individuals:
-        print("  No individual competitors registered.")
+    header("RESULTS: Individual Rankings")
+    all_people = [m for ml in teams.values() for m in ml] + individuals
+
+    if not all_people:
+        info("No participants.")
         return
- 
-    ind_totals = sorted(
-        [(name, calculate_individual_score(name)) for name in individuals],
-        key=lambda x: x[1], reverse=True
-    )
- 
-    for rank, (name, total) in enumerate(ind_totals, 1):
-        print(f"  {rank}. {name}: {total} points")
- 
- 
+
+    ranked = sorted([(p, participant_total(p)) for p in all_people],
+                    key=lambda x: x[1], reverse=True)
+
+    medals = {1: "1st (Gold)  ", 2: "2nd (Silver)", 3: "3rd (Bronze)"}
+    colours = {1: C.YELLOW, 2: C.WHITE, 3: C.YELLOW}
+    widths = [14, 32, 8]
+    thead(["Position", "Name", "Points"], widths)
+
+    for rank, (name, total) in enumerate(ranked, 1):
+        pos = medals.get(rank, f"{rank}th          ")
+        col = colours.get(rank, C.RESET)
+        trow([pos, name, f"{total} pts"], widths, col)
+
 def display_event_breakdown():
-    """Show all scores broken down by event."""
-    print_header("Score Breakdown by Event")
-    for event in events:
-        print(f"\n  Event: {event}  [{event_types.get(event, 'individual')}]")
-        has_data = False
-        for participant, event_scores in scores.items():
-            if event in event_scores:
-                print(f"    {participant}: {event_scores[event]} pts")
-                has_data = True
-        if not has_data:
-            print("    No scores recorded for this event.")
- 
- 
-def display_all_results():
-    """Show full results."""
+    header("RESULTS: Event Breakdown")
+    all_people = [m for ml in teams.values() for m in ml] + individuals
+
+    if not all_people or not events:
+        info("No data.")
+        return
+
+    name_w = 22
+    evt_w  = 9
+    widths = [name_w] + [evt_w] * len(events) + [8]
+    thead(["Name"] + [e[:8] for e in events] + ["Total"], widths)
+
+    sorted_people = sorted(all_people, key=participant_total, reverse=True)
+    for name in sorted_people:
+        pts = [str(scores.get(name, {}).get(ev, "-")) for ev in events]
+        trow([name] + pts + [f"{participant_total(name)} pts"], widths)
+
+def display_results():
     display_team_results()
     print()
     display_individual_results()
     print()
     display_event_breakdown()
- 
- 
-# ─────────────────────────────────────────────
-# Main Menu
-# ─────────────────────────────────────────────
- 
-def main_menu():
-    """Display the main menu and route user choices."""
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Save to CSV (quality of life improvement)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def save_to_csv():
+    """Save all results to a timestamped CSV file."""
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    filename = f"tournament_results_{ts}.csv"
+
+    all_people = [m for ml in teams.values() for m in ml] + individuals
+
+    with open(filename, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+
+        w.writerow(["TEAM RANKINGS"])
+        w.writerow(["Rank", "Team", "Members", "Total Points"])
+        for rank, (team, total) in enumerate(
+            sorted([(t, team_total(t)) for t in teams],
+                   key=lambda x: x[1], reverse=True), 1):
+            w.writerow([rank, team, "; ".join(teams[team]), total])
+
+        w.writerow([])
+        w.writerow(["INDIVIDUAL RANKINGS"])
+        w.writerow(["Rank", "Name", "Total Points"])
+        for rank, (name, total) in enumerate(
+            sorted([(p, participant_total(p)) for p in all_people],
+                   key=lambda x: x[1], reverse=True), 1):
+            w.writerow([rank, name, total])
+
+        w.writerow([])
+        w.writerow(["EVENT BREAKDOWN"])
+        w.writerow(["Name"] + events + ["Total"])
+        for name in sorted(all_people, key=participant_total, reverse=True):
+            row = [name] + [scores.get(name, {}).get(ev, 0) for ev in events]
+            row.append(participant_total(name))
+            w.writerow(row)
+
+    ok(f"Results saved to '{filename}'")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# MAIN MENU
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def main():
+    clear()
+    header("TOURNAMENT SCORING SYSTEM — Bradford College")
+    info("Work through options 1-5 in order to run your tournament.")
+    print()
+
     while True:
-        print_header("Tournament Scoring System")
-        print("  1. Set up teams")
-        print("  2. Set up individual competitors")
-        print("  3. Set up events")
-        print("  4. Enter scores")
-        print("  5. View all results")
-        print("  6. Exit")
-        print_separator()
- 
-        choice = validate_int("Enter choice (1-6): ", 1, 6)
- 
-        if choice == 1:
+        print(f"\n{C.BOLD}  MAIN MENU{C.RESET}")
+        status_bar()
+        print()
+        print(f"  {C.YELLOW}1{C.RESET}  Setup Teams")
+        print(f"  {C.YELLOW}2{C.RESET}  Setup Individual Competitors")
+        print(f"  {C.YELLOW}3{C.RESET}  Setup Events")
+        print(f"  {C.YELLOW}4{C.RESET}  Enter Scores (all events in order)")
+        print(f"  {C.YELLOW}5{C.RESET}  View Results")
+        print(f"  {C.YELLOW}6{C.RESET}  Save Results to CSV")
+        print(f"  {C.YELLOW}7{C.RESET}  Undo Last Score Entry")
+        print(f"  {C.YELLOW}8{C.RESET}  Re-enter Scores for a Specific Event")
+        print(f"  {C.YELLOW}0{C.RESET}  Exit")
+        print()
+
+        choice = prompt_int("Choose an option", 0, 8)
+
+        if choice == 0:
+            if confirm("Exit the program? Unsaved data will be lost."):
+                print(f"\n  {C.GREEN}Goodbye!{C.RESET}\n")
+                break
+        elif choice == 1:
             setup_teams()
         elif choice == 2:
             setup_individuals()
@@ -281,22 +457,28 @@ def main_menu():
             setup_events()
         elif choice == 4:
             if not events:
-                print("\nPlease set up events first (option 3).")
+                err("Set up events first (option 3).")
             else:
                 enter_all_scores()
         elif choice == 5:
-            display_all_results()
+            display_results()
         elif choice == 6:
-            print("\nExiting. Goodbye!")
-            break
- 
- 
-# ─────────────────────────────────────────────
-# Entry Point
-# ─────────────────────────────────────────────
- 
+            save_to_csv()
+        elif choice == 7:
+            undo_last_score()
+        elif choice == 8:
+            if not events:
+                err("No events set up yet (option 3).")
+            else:
+                print("\n  Available events:")
+                for i, ev in enumerate(events, 1):
+                    print(f"    {C.CYAN}{i}{C.RESET}. {ev} ({event_types[ev]})")
+                idx = prompt_int("Event number", 1, len(events))
+                enter_scores_for_event(events[idx - 1])
+
+        input(f"\n  {C.GREY}Press Enter to return to the main menu...{C.RESET}")
+        clear()
+
+
 if __name__ == "__main__":
-    print("\nWelcome to the Tournament Scoring System")
-    print("Bradford College Tournament Manager")
-    print_separator()
-    main_menu()
+    main()
